@@ -1,5 +1,6 @@
 """The hub. Runs on the laptop; phone and laptop browsers talk to it."""
 import argparse
+import base64
 import hmac
 import json
 import logging
@@ -11,18 +12,20 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from .commands import NEEDS_CONFIRMATION, parse_english, parse_with_claude
+from .commands import NEEDS_CONFIRMATION, parse_english
 from .devices import Devices
+from .voice import VoiceBook
 
 WEB = Path(__file__).resolve().parent.parent / "web" / "index.html"
 log = logging.getLogger("orion")
 
 
 class Hub:
-    def __init__(self, token, devices, api_key="", model="claude-haiku-5-5", clock=time.monotonic):
+    def __init__(self, token, devices, voice=None, clock=time.monotonic):
         if len(token) < 24:
             raise ValueError("The access token must be at least 24 characters.")
-        self.token, self.devices, self.api_key, self.model = token, devices, api_key, model
+        self.token, self.devices, self.voice = token, devices, voice
+        self.voice_lock = threading.Lock()
         self.clock, self.lock = clock, threading.Lock()
         self.pending, self.failures = {}, {}
 
@@ -38,19 +41,31 @@ class Hub:
                 recent.append(self.clock())
             return ok
 
-    def understand(self, text):
-        intent = parse_english(text)
-        if intent or not self.api_key:
-            return intent
-        config = self.devices.config
-        names = {"contacts": list(config.get("contacts", {})),
-                 "phone_apps": list(config.get("phone_apps", {})),
-                 "laptop_apps": list(config.get("laptop_apps", {})),
-                 "devices": list(config.get("home_assistant", {}).get("devices", {}))}
-        return parse_with_claude(text, self.api_key, self.model, names)
+    def teach(self, command, pcm):
+        command = command.strip().lower()
+        if not parse_english(command):
+            return {"reply": "Type a command I know first, for example: turn on the light"}
+        try:
+            with self.voice_lock:
+                count = self.voice.teach(command, pcm)
+        except ValueError as error:
+            return {"reply": str(error)}
+        return {"reply": f"Saved recording {count} for: {command}"}
+
+    def listen(self, pcm):
+        try:
+            with self.voice_lock:
+                command = self.voice.recognise(pcm)
+        except ValueError as error:
+            return {"reply": str(error)}
+        if not command:
+            return {"reply": "I'm not sure what you said. Try again, or teach me that phrase."}
+        result = self.command(command)
+        result["heard"] = command
+        return result
 
     def command(self, text):
-        intent = self.understand(text)
+        intent = parse_english(text)
         if not intent:
             return {"reply": "Sorry, I didn't understand that."}
         if intent["action"] in NEEDS_CONFIRMATION:
@@ -108,23 +123,29 @@ def make_handler(hub):
         def do_POST(self):
             if not hub.authorised(self.client_address[0], self.headers.get("Authorization")):
                 return self._json(401, {"reply": "Wrong access token."})
-            field = {"/api/command": "text", "/api/confirm": "confirm"}.get(self.path)
-            if not field:
+            fields = {"/api/command": ["text"], "/api/confirm": ["confirm"],
+                      "/api/teach": ["command", "audio"], "/api/listen": ["audio"]}.get(self.path)
+            if not fields:
                 return self._json(404, {"reply": "Not found"})
             try:
                 length = int(self.headers.get("Content-Length", 0))
-                if not 0 < length <= 2000:
+                if not 0 < length <= (200_000 if "audio" in fields else 2000):
                     raise ValueError
-                value = json.loads(self.rfile.read(length))[field]
-                if not isinstance(value, str) or not value.strip():
+                body = json.loads(self.rfile.read(length))
+                values = [body[name] for name in fields]
+                if not all(isinstance(v, str) and v.strip() for v in values):
                     raise ValueError
+                if "audio" in fields:
+                    values[-1] = base64.b64decode(values[-1], validate=True)
             except (ValueError, KeyError, TypeError):
                 return self._json(400, {"reply": "Bad request."})
+            run = {"/api/command": hub.command, "/api/confirm": hub.confirm,
+                   "/api/teach": hub.teach, "/api/listen": hub.listen}[self.path]
             try:
-                result = hub.command(value) if field == "text" else hub.confirm(value)
+                result = run(*values)
             except Exception:
                 log.exception("request failed")
-                result = {"reply": "I couldn't reach the language service."}
+                result = {"reply": "Something went wrong. Check the Orion log."}
             self._json(200, result)
 
         def log_message(self, *args):
@@ -148,8 +169,7 @@ def main():
     config = json.loads(Path(args.config).read_text(encoding="utf-8"))
     token = os.environ.get("ORION_TOKEN") or secrets.token_urlsafe(32)
     hub = Hub(token, Devices(config, os.environ.get("ORION_HA_TOKEN", ""), args.dry_run),
-              os.environ.get("ANTHROPIC_API_KEY", ""),
-              os.environ.get("ORION_MODEL", "claude-haiku-5-5"))
+              VoiceBook("voice.json"))
     server = ThreadingHTTPServer((args.host, args.port), make_handler(hub))
     if args.cert:
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)

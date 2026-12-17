@@ -1,4 +1,6 @@
 config.json
 *.log
+voice.json
+voice.tmp
 *.pem
 __pycache__/

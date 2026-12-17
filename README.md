@@ -13,7 +13,8 @@ Open http://127.0.0.1:8765 and paste the token printed in the terminal.
    and accept the prompt on the phone. Check with `adb devices`.
 2. **Room:** set up Home Assistant, add your TV, AC and lights, put their entity IDs in
    `config.json`, and set `ORION_HA_TOKEN` to a long-lived access token.
-3. **Other languages:** set `ANTHROPIC_API_KEY` (paid API). English works without it.
+3. **Voice:** type a command, press "Teach this phrase" and say it, 3 times. Say it in any
+   language. Typed commands are English only.
 4. **From your phone:** put both devices on Tailscale and run `tailscale serve 8765` on the
    laptop. You get a private HTTPS address, which the phone's microphone needs.
    Do not forward a port on your router.
@@ -28,8 +29,14 @@ volume up · search for weather · turn on the light · set AC to 24
   apps you listed, confirmation before calls and locking, local-only by default.
 - Doesn't: it is not "unhackable". Anyone with your token controls these devices, USB
   debugging trusts your laptop fully, and there is no security audit.
-- Privacy: browser voice recognition may send audio to the browser maker, and non-English
-  commands send their text and your contact/app/device names to Anthropic.
+- Privacy: no AI model or cloud AI service is used. Your recordings are turned into numbers
+  and kept in `voice.json` on the laptop. Web search and some smart devices still use the internet.
+- The access token is a password made on your laptop. It costs nothing and is not an AI token.
+
+## Voice limits
+Offline voice matching is written from scratch. It knows only phrases you taught, in your voice,
+works best in a quiet room, and can mishear. It is tested with tones, not real speech yet. If it
+is wrong too often, adjust `THRESHOLD` and `MARGIN` in `orion/voice.py`.
 
 ## Not built yet
 Controlling the laptop screen from the phone (use Chrome Remote Desktop for now),

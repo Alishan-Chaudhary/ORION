@@ -8,12 +8,10 @@ input,select{width:100%;margin:6px 0}button{margin:4px 4px 4px 0;cursor:pointer}
 </style></head><body>
 <h1>Orion</h1>
 <input id="token" type="password" placeholder="Access token" autocomplete="off">
-<select id="lang" aria-label="Spoken language">
-<option value="en-US">English</option><option value="ne-NP">नेपाली</option><option value="hi-IN">हिन्दी</option>
-<option value="es-ES">Español</option><option value="fr-FR">Français</option><option value="zh-CN">中文</option>
-<option value="ar-SA">العربية</option><option value="ja-JP">日本語</option></select>
 <form id="form"><input id="text" placeholder="Try: turn on the light" autocomplete="off">
-<button>Send</button><button type="button" id="mic">🎤 Speak</button></form>
+<button>Send</button><button type="button" id="mic">🎤 Speak</button>
+<button type="button" id="teach">Teach this phrase</button></form>
+<p><small>To teach: type a command, press Teach, say it in any language. Do this 3 times.</small></p>
 <div id="log" aria-live="polite"></div>
 <script>
 const $ = id => document.getElementById(id);
@@ -21,19 +19,39 @@ function show(text){ const p=document.createElement('p'); p.textContent=text; $(
 async function send(path, body){
   try{
     const r = await fetch(path,{method:'POST',headers:{Authorization:'Bearer '+$('token').value.trim(),'Content-Type':'application/json'},body:JSON.stringify(body)});
-    const d = await r.json(); const p = show(d.reply);
-    if (window.speechSynthesis){ const u=new SpeechSynthesisUtterance(d.reply); u.lang='en-US'; speechSynthesis.speak(u); }
+    const d = await r.json(); if(d.heard) show('Heard: '+d.heard); const p = show(d.reply);
+    const local = window.speechSynthesis && speechSynthesis.getVoices().find(v => v.localService && v.lang.startsWith('en'));
+    if (local){ const u=new SpeechSynthesisUtterance(d.reply); u.voice=local; speechSynthesis.speak(u); }
     if (d.confirm){ const b=document.createElement('button'); b.textContent='Confirm';
       b.onclick=()=>{ b.remove(); send('/api/confirm',{confirm:d.confirm}); }; p.append(' ',b); }
   }catch(e){ show('Cannot reach Orion.'); }
 }
 $('form').onsubmit = e => { e.preventDefault(); const t=$('text').value.trim(); if(t){ show('You: '+t); send('/api/command',{text:t}); $('text').value=''; } };
-$('mic').onclick = () => {
-  const R = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if(!R){ show('Voice is not supported here. Use the keyboard microphone instead.'); return; }
-  const rec = new R(); rec.lang = $('lang').value;
-  rec.onresult = e => { $('text').value = e.results[0][0].transcript; $('form').requestSubmit(); };
-  rec.onerror = e => show('Microphone error: '+e.error);
-  rec.start();
-};
+async function record(){
+  const stream = await navigator.mediaDevices.getUserMedia({audio:true});
+  try{
+    const rec = new MediaRecorder(stream), parts = [];
+    rec.ondataavailable = e => parts.push(e.data);
+    const done = new Promise(ok => rec.onstop = ok);
+    rec.start(); show('Listening for 3 seconds...');
+    setTimeout(() => rec.stop(), 3000); await done;
+    const ctx = new AudioContext();
+    const audio = await ctx.decodeAudioData(await new Blob(parts).arrayBuffer()); ctx.close();
+    const off = new OfflineAudioContext(1, Math.min(Math.ceil(audio.duration*16000), 64000), 16000);
+    const src = off.createBufferSource(); src.buffer = audio; src.connect(off.destination); src.start();
+    const data = (await off.startRendering()).getChannelData(0);
+    const pcm = new Int16Array(data.length);
+    data.forEach((v,i) => pcm[i] = Math.max(-1, Math.min(1, v)) * 32767);
+    let binary = ''; new Uint8Array(pcm.buffer).forEach(b => binary += String.fromCharCode(b));
+    return btoa(binary);
+  } finally { stream.getTracks().forEach(t => t.stop()); }
+}
+async function voice(path, extra){
+  $('mic').disabled = $('teach').disabled = true;
+  try{ await send(path, {...extra, audio: await record()}); }
+  catch(e){ show('Microphone not available: '+e.message); }
+  $('mic').disabled = $('teach').disabled = false;
+}
+$('mic').onclick = () => voice('/api/listen', {});
+$('teach').onclick = () => { const c=$('text').value.trim(); if(c) voice('/api/teach', {command:c}); else show('Type the command first.'); };
 </script></body></html>

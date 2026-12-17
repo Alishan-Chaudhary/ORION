@@ -1,10 +1,8 @@
 """Turn a sentence into one allowlisted intent: {"action": str, "args": dict}.
 
-Nothing outside ACTIONS can ever run, whatever the parser or model returns.
+Nothing outside ACTIONS can ever run, whatever was typed or heard.
 """
-import json
 import re
-import urllib.request
 
 # action -> {argument name: validator}
 _text = lambda v: isinstance(v, str) and 0 < len(v) <= 100
@@ -61,27 +59,3 @@ def parse_english(text):
             action, args = build(match)
             return validate({"action": action, "args": args})
     return None
-
-
-def parse_with_claude(text, api_key, model, names):
-    """Understand other languages. `names` are the configured contact/app/device keys."""
-    system = (
-        "You map a spoken command, in any language, to one JSON object "
-        '{"action": ..., "args": {...}}. Allowed: call{contact}, phone_open{app}, '
-        "phone_mirror{}, laptop_open{app}, laptop_lock{}, volume{direction: up|down|mute}, "
-        "web_search{query}, device_power{device, state: on|off}, "
-        "set_temperature{celsius: integer 16-30}. "
-        f"Use these exact names for contacts, apps and devices: {json.dumps(names)}. "
-        'If nothing fits or you are unsure, answer {"action": "none"}. JSON only.'
-    )
-    body = {"model": model, "max_tokens": 200, "system": system,
-            "messages": [{"role": "user", "content": text}]}
-    request = urllib.request.Request(
-        "https://api.anthropic.com/v1/messages", json.dumps(body).encode(),
-        {"x-api-key": api_key, "anthropic-version": "2023-06-01",
-         "content-type": "application/json"})
-    with urllib.request.urlopen(request, timeout=20) as response:
-        reply = json.load(response)
-    answer = "".join(b.get("text", "") for b in reply["content"])
-    found = re.search(r"\{.*\}", answer, re.S)
-    return validate(json.loads(found[0])) if found else None

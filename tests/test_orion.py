@@ -1,4 +1,7 @@
+import array
 import json
+import math
+import tempfile
 import threading
 import unittest
 import urllib.error
@@ -9,6 +12,7 @@ from pathlib import Path
 from orion.commands import parse_english, validate
 from orion.devices import Devices
 from orion.server import Hub, make_handler
+from orion.voice import VoiceBook
 
 CONFIG = json.loads((Path(__file__).parent.parent / "config.example.json").read_text())
 TOKEN = "t" * 32
@@ -73,6 +77,31 @@ class Http(unittest.TestCase):
         finally:
             server.shutdown()
             server.server_close()
+
+
+def tone(*pitches, seconds=0.3, stretch=1.0):
+    """Made-up "words" from tones. They test the maths, not real speech."""
+    samples = array.array("h")
+    for pitch in pitches:
+        for i in range(int(16000 * seconds * stretch)):
+            t = i / 16000
+            samples.append(int(6000 * (math.sin(2 * math.pi * pitch * t)
+                                       + 0.5 * math.sin(2 * math.pi * pitch * 2.7 * t))))
+    return samples.tobytes()
+
+
+class Voice(unittest.TestCase):
+    def test_teach_then_recognise(self):
+        with tempfile.TemporaryDirectory() as folder:
+            book = VoiceBook(Path(folder) / "voice.json")
+            book.teach("turn on the light", tone(300, 900, 500))
+            book.teach("call mom", tone(1500, 400, 2200))
+            saved = VoiceBook(Path(folder) / "voice.json")
+            self.assertEqual(saved.recognise(tone(300, 900, 500, stretch=1.2)), "turn on the light")
+            self.assertEqual(saved.recognise(tone(1500, 400, 2200, stretch=0.85)), "call mom")
+            hub = Hub(TOKEN, Devices(CONFIG, dry_run=True), saved)
+            self.assertIn("confirm", hub.listen(tone(1500, 400, 2200)))
+            self.assertIn("silence", hub.listen(bytes(32000))["reply"])
 
 
 if __name__ == "__main__":
