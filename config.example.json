@@ -1,0 +1,9 @@
+{
+  "contacts": { "mom": "+9779800000000" },
+  "laptop_apps": { "notepad": ["notepad.exe"], "calculator": ["calc.exe"] },
+  "phone_apps": { "youtube": "com.google.android.youtube", "whatsapp": "com.whatsapp" },
+  "home_assistant": {
+    "url": "http://homeassistant.local:8123",
+    "devices": { "light": "light.room", "tv": "media_player.tv", "ac": "climate.ac" }
+  }
+}

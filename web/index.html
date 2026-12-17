@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Orion</title>
+<style>
+:root{color-scheme:light dark}body{font:17px system-ui,sans-serif;max-width:32rem;margin:auto;padding:16px}
+input,select,button{font:inherit;padding:12px;border-radius:10px;border:1px solid #8886;box-sizing:border-box}
+input,select{width:100%;margin:6px 0}button{margin:4px 4px 4px 0;cursor:pointer}#log p{border-top:1px solid #8884;padding-top:8px}
+</style></head><body>
+<h1>Orion</h1>
+<input id="token" type="password" placeholder="Access token" autocomplete="off">
+<select id="lang" aria-label="Spoken language">
+<option value="en-US">English</option><option value="ne-NP">नेपाली</option><option value="hi-IN">हिन्दी</option>
+<option value="es-ES">Español</option><option value="fr-FR">Français</option><option value="zh-CN">中文</option>
+<option value="ar-SA">العربية</option><option value="ja-JP">日本語</option></select>
+<form id="form"><input id="text" placeholder="Try: turn on the light" autocomplete="off">
+<button>Send</button><button type="button" id="mic">🎤 Speak</button></form>
+<div id="log" aria-live="polite"></div>
+<script>
+const $ = id => document.getElementById(id);
+function show(text){ const p=document.createElement('p'); p.textContent=text; $('log').prepend(p); return p; }
+async function send(path, body){
+  try{
+    const r = await fetch(path,{method:'POST',headers:{Authorization:'Bearer '+$('token').value.trim(),'Content-Type':'application/json'},body:JSON.stringify(body)});
+    const d = await r.json(); const p = show(d.reply);
+    if (window.speechSynthesis){ const u=new SpeechSynthesisUtterance(d.reply); u.lang='en-US'; speechSynthesis.speak(u); }
+    if (d.confirm){ const b=document.createElement('button'); b.textContent='Confirm';
+      b.onclick=()=>{ b.remove(); send('/api/confirm',{confirm:d.confirm}); }; p.append(' ',b); }
+  }catch(e){ show('Cannot reach Orion.'); }
+}
+$('form').onsubmit = e => { e.preventDefault(); const t=$('text').value.trim(); if(t){ show('You: '+t); send('/api/command',{text:t}); $('text').value=''; } };
+$('mic').onclick = () => {
+  const R = window.SpeechRecognition || window.webkitSpeechRecognition;
+  if(!R){ show('Voice is not supported here. Use the keyboard microphone instead.'); return; }
+  const rec = new R(); rec.lang = $('lang').value;
+  rec.onresult = e => { $('text').value = e.results[0][0].transcript; $('form').requestSubmit(); };
+  rec.onerror = e => show('Microphone error: '+e.error);
+  rec.start();
+};
+</script></body></html>

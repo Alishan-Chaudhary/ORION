@@ -1,0 +1,164 @@
+"""The hub. Runs on the laptop; phone and laptop browsers talk to it."""
+import argparse
+import hmac
+import json
+import logging
+import os
+import secrets
+import ssl
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from .commands import NEEDS_CONFIRMATION, parse_english, parse_with_claude
+from .devices import Devices
+
+WEB = Path(__file__).resolve().parent.parent / "web" / "index.html"
+log = logging.getLogger("orion")
+
+
+class Hub:
+    def __init__(self, token, devices, api_key="", model="claude-haiku-5-5", clock=time.monotonic):
+        if len(token) < 24:
+            raise ValueError("The access token must be at least 24 characters.")
+        self.token, self.devices, self.api_key, self.model = token, devices, api_key, model
+        self.clock, self.lock = clock, threading.Lock()
+        self.pending, self.failures = {}, {}
+
+    def authorised(self, client, header):
+        """Constant-time token check; 5 bad tries locks that address out for 60s."""
+        with self.lock:
+            recent = [t for t in self.failures.get(client, []) if self.clock() - t < 60]
+            self.failures[client] = recent
+            if len(recent) >= 5:
+                return False
+            ok = hmac.compare_digest((header or "").encode(), f"Bearer {self.token}".encode())
+            if not ok:
+                recent.append(self.clock())
+            return ok
+
+    def understand(self, text):
+        intent = parse_english(text)
+        if intent or not self.api_key:
+            return intent
+        config = self.devices.config
+        names = {"contacts": list(config.get("contacts", {})),
+                 "phone_apps": list(config.get("phone_apps", {})),
+                 "laptop_apps": list(config.get("laptop_apps", {})),
+                 "devices": list(config.get("home_assistant", {}).get("devices", {}))}
+        return parse_with_claude(text, self.api_key, self.model, names)
+
+    def command(self, text):
+        intent = self.understand(text)
+        if not intent:
+            return {"reply": "Sorry, I didn't understand that."}
+        if intent["action"] in NEEDS_CONFIRMATION:
+            key = secrets.token_urlsafe(16)
+            with self.lock:
+                self.pending[key] = (intent, self.clock() + 60)
+            detail = " ".join(str(v) for v in intent["args"].values())
+            return {"reply": f"Confirm: {intent['action'].replace('_', ' ')} {detail}".strip() + "?",
+                    "confirm": key}
+        return self.execute(intent)
+
+    def confirm(self, key):
+        with self.lock:
+            intent, expires = self.pending.pop(key, (None, 0))
+        if not intent or self.clock() > expires:
+            return {"reply": "That request expired. Please say it again."}
+        return self.execute(intent)
+
+    def execute(self, intent):
+        log.info("run %s", intent["action"])
+        try:
+            return {"reply": self.devices.run(intent)}
+        except ValueError as error:
+            return {"reply": str(error)}
+        except Exception:
+            log.exception("action failed")
+            return {"reply": "That didn't work. Check the Orion log on the laptop."}
+
+
+def make_handler(hub):
+    class Handler(BaseHTTPRequestHandler):
+        timeout = 15
+
+        def _send(self, status, body, kind="application/json"):
+            self.send_response(status)
+            self.send_header("Content-Type", kind + "; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("X-Frame-Options", "DENY")
+            self.send_header("Content-Security-Policy",
+                             "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _json(self, status, data):
+            self._send(status, json.dumps(data).encode())
+
+        def do_GET(self):
+            if self.path == "/":
+                self._send(200, WEB.read_bytes(), "text/html")
+            else:
+                self._json(404, {"reply": "Not found"})
+
+        def do_POST(self):
+            if not hub.authorised(self.client_address[0], self.headers.get("Authorization")):
+                return self._json(401, {"reply": "Wrong access token."})
+            field = {"/api/command": "text", "/api/confirm": "confirm"}.get(self.path)
+            if not field:
+                return self._json(404, {"reply": "Not found"})
+            try:
+                length = int(self.headers.get("Content-Length", 0))
+                if not 0 < length <= 2000:
+                    raise ValueError
+                value = json.loads(self.rfile.read(length))[field]
+                if not isinstance(value, str) or not value.strip():
+                    raise ValueError
+            except (ValueError, KeyError, TypeError):
+                return self._json(400, {"reply": "Bad request."})
+            try:
+                result = hub.command(value) if field == "text" else hub.confirm(value)
+            except Exception:
+                log.exception("request failed")
+                result = {"reply": "I couldn't reach the language service."}
+            self._json(200, result)
+
+        def log_message(self, *args):
+            pass
+
+    return Handler
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Orion hub")
+    parser.add_argument("--config", default="config.json")
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--cert")
+    parser.add_argument("--key")
+    parser.add_argument("--dry-run", action="store_true", help="reply without touching devices")
+    args = parser.parse_args()
+    if args.host != "127.0.0.1" and not args.cert:
+        parser.error("Listening on the network needs --cert and --key, so the token is encrypted.")
+    logging.basicConfig(filename="orion.log", level=logging.INFO, format="%(asctime)s %(message)s")
+    config = json.loads(Path(args.config).read_text(encoding="utf-8"))
+    token = os.environ.get("ORION_TOKEN") or secrets.token_urlsafe(32)
+    hub = Hub(token, Devices(config, os.environ.get("ORION_HA_TOKEN", ""), args.dry_run),
+              os.environ.get("ANTHROPIC_API_KEY", ""),
+              os.environ.get("ORION_MODEL", "claude-haiku-5-5"))
+    server = ThreadingHTTPServer((args.host, args.port), make_handler(hub))
+    if args.cert:
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        context.load_cert_chain(args.cert, args.key)
+        server.socket = context.wrap_socket(server.socket, server_side=True)
+    print(f"Orion: {'https' if args.cert else 'http'}://{args.host}:{args.port}")
+    print(f"Access token (keep it private): {token}")
+    server.serve_forever()
+
+
+if __name__ == "__main__":
+    main()

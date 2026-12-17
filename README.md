@@ -1,0 +1,36 @@
+# Orion: personal assistant (first version)
+
+A small hub that runs on your Windows laptop. You talk or type to it from a web page.
+Assumes an Android phone and room devices connected to Home Assistant.
+
+## Try it safely (touches no devices)
+    copy config.example.json config.json
+    python -m orion.server --dry-run
+Open http://127.0.0.1:8765 and paste the token printed in the terminal.
+
+## Make it real
+1. **Phone:** install Android platform-tools (`adb`) and `scrcpy`, turn on USB debugging,
+   and accept the prompt on the phone. Check with `adb devices`.
+2. **Room:** set up Home Assistant, add your TV, AC and lights, put their entity IDs in
+   `config.json`, and set `ORION_HA_TOKEN` to a long-lived access token.
+3. **Other languages:** set `ANTHROPIC_API_KEY` (paid API). English works without it.
+4. **From your phone:** put both devices on Tailscale and run `tailscale serve 8765` on the
+   laptop. You get a private HTTPS address, which the phone's microphone needs.
+   Do not forward a port on your router.
+5. Set `ORION_TOKEN` (24+ random characters) to keep the same token between restarts.
+
+## Say
+call mom · use mobile · open youtube on my phone · open notepad · lock my laptop ·
+volume up · search for weather · turn on the light · set AC to 24
+
+## Security: what it does and doesn't do
+- Does: access token, lockout after 5 wrong tries, fixed list of actions, only contacts and
+  apps you listed, confirmation before calls and locking, local-only by default.
+- Doesn't: it is not "unhackable". Anyone with your token controls these devices, USB
+  debugging trusts your laptop fully, and there is no security audit.
+- Privacy: browser voice recognition may send audio to the browser maker, and non-English
+  commands send their text and your contact/app/device names to Anthropic.
+
+## Not built yet
+Controlling the laptop screen from the phone (use Chrome Remote Desktop for now),
+wake word ("Hey Orion"), web page automation, iPhone and macOS support.
