@@ -168,6 +168,11 @@ class Hub:
             return {"reply": "That didn't work. Check the Orion log on the laptop."}
 
 
+def _read(name):
+    path = Path(name)
+    return path.read_text().strip() if path.exists() else ""
+
+
 def load_token(from_env=None):
     """Same token every start: environment variable, else orion-token.txt (made once, owner-only)."""
     if from_env:
@@ -273,7 +278,7 @@ def main():
     logging.basicConfig(filename="orion.log", level=logging.INFO, format="%(asctime)s %(message)s")
     config = json.loads(Path(args.config).read_text(encoding="utf-8"))
     token = load_token(os.environ.get("ORION_TOKEN"))
-    hub = Hub(token, Devices(config, os.environ.get("ORION_HA_TOKEN", ""), args.dry_run),
+    hub = Hub(token, Devices(config, os.environ.get("ORION_HA_TOKEN") or _read("ha-token.txt"), args.dry_run),
               VoiceBook("voice.json"), allow_input=args.allow_input,
               allow_screen=args.allow_screen)
     server = ThreadingHTTPServer((args.host, args.port), make_handler(hub))

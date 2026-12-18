@@ -27,6 +27,10 @@ input,select{width:100%;margin:6px 0}button{margin:4px 4px 4px 0;cursor:pointer}
 <div id="log" aria-live="polite"></div>
 <script>
 const $ = id => document.getElementById(id);
+try{ const h=location.hash.match(/^#token=(.+)$/);
+  if(h){ $('token').value=decodeURIComponent(h[1]); localStorage.setItem('orionToken',h[1]); history.replaceState(null,'',location.pathname); }
+  else { $('token').value=localStorage.getItem('orionToken')||''; } }catch(e){}
+$('token').addEventListener('change',()=>{ try{ localStorage.setItem('orionToken',$('token').value.trim()); }catch(e){} });
 function show(text){ const p=document.createElement('p'); p.textContent=text; $('log').prepend(p); return p; }
 async function send(path, body){
   try{

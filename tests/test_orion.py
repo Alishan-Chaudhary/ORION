@@ -155,6 +155,32 @@ class StopAndAutostart(unittest.TestCase):
         self.assertIn(["systemctl", "--user", "enable", "--now", "orion"], start)
 
 
+class SetupWizard(unittest.TestCase):
+    def test_scripted_setup_makes_a_working_config(self):
+        from orion.wizard import Wizard
+        answers = iter(["android", "Mom", "+9779800000000", "bad name!", "", "y",   # phone, contacts, apps
+                        "2", "light", "http://10.0.0.5/on", "http://10.0.0.5/off", ""])  # room devices
+        said = []
+        with tempfile.TemporaryDirectory() as folder:
+            wizard = Wizard(ask=lambda prompt: next(answers), say=said.append, system="linux", folder=folder)
+            config = wizard.build_config()
+        self.assertEqual(config["contacts"], {"mom": "+9779800000000"})
+        self.assertEqual(config["http_devices"]["light"]["off"], "http://10.0.0.5/off")
+        self.assertIn("youtube", config["phone_apps"])
+        hub = Hub(TOKEN, Devices(config, dry_run=True))
+        self.assertEqual(hub.command("turn on the light")["reply"], "Turned on the light.")
+        self.assertIn("confirm", hub.command("call mom"))
+
+    def test_bad_numbers_and_addresses_are_skipped(self):
+        from orion.wizard import Wizard
+        answers = iter(["iphone", "dad", "12", "", "2", "fan", "file:///x", "http://a/off", ""])
+        with tempfile.TemporaryDirectory() as folder:
+            config = Wizard(ask=lambda p: next(answers), say=lambda m: None, system="mac", folder=folder).build_config()
+        self.assertEqual(config["contacts"], {})
+        self.assertEqual(config["phone_type"], "ios")
+        self.assertEqual(config["http_devices"], {})
+
+
 class RemoteInput(unittest.TestCase):
     def test_only_small_known_events(self):
         good = [{"kind": "move", "dx": 5, "dy": -5}, {"kind": "click", "button": "left"},

@@ -3,6 +3,13 @@
 A small hub that runs on your Windows laptop. You talk or type to it from a web page.
 Assumes an Android phone and room devices connected to Home Assistant.
 
+## Easy setup (start here)
+1. Install Python 3.9+ from python.org (on Windows, tick "Add Python to PATH").
+2. Double-click **Setup-Orion-Windows.bat** (Windows) or **Setup-Orion-Mac.command** (Mac), or run
+   `sh setup-orion-linux.sh` (Linux). On a Mac, if it will not open, right-click it and choose Open.
+3. Answer the questions (Enter accepts the answer in [brackets]). It checks your tools, writes
+   `config.json`, can start Orion at every login, and opens the page already signed in.
+
 ## Try it safely (touches no devices)
     copy config.example.json config.json
     python -m orion.server --dry-run

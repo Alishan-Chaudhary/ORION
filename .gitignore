@@ -2,6 +2,7 @@ config.json
 *.log
 voice.json
 orion-token.txt
+ha-token.txt
 orion.err
 browser-profile/
 voice.tmp
