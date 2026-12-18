@@ -171,6 +171,16 @@ class SetupWizard(unittest.TestCase):
         self.assertEqual(hub.command("turn on the light")["reply"], "Turned on the light.")
         self.assertIn("confirm", hub.command("call mom"))
 
+    def test_both_phones_and_bad_answer(self):
+        from orion.wizard import Wizard
+        said = []
+        answers = iter(["banana", "both", "", "n", "3"])
+        with tempfile.TemporaryDirectory() as folder:
+            config = Wizard(ask=lambda p: next(answers), say=said.append, system="windows", folder=folder).build_config()
+        self.assertEqual(config["phone_type"], "android")
+        self.assertTrue(any("type android, iphone or both" in m for m in said))
+        self.assertTrue(any("cannot control an iPhone" in m for m in said))
+
     def test_bad_numbers_and_addresses_are_skipped(self):
         from orion.wizard import Wizard
         answers = iter(["iphone", "dad", "12", "", "2", "fan", "file:///x", "http://a/off", ""])

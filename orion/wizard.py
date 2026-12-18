@@ -46,7 +46,7 @@ class Wizard:
     # ----- steps
     def check_tools(self):
         self.say("\nChecking what is installed on this laptop:")
-        needs = {"adb": "Android phone control (install 'platform-tools' from Google)",
+        needs = {"adb": "Android phone control (download 'platform-tools' from developer.android.com/tools/releases/platform-tools)",
                  "scrcpy": "showing the phone screen on the laptop"}
         if self.system == "linux":
             needs.update({"xdotool": "mouse and keyboard from the phone (X11 only)",
@@ -62,10 +62,19 @@ class Wizard:
         self.say("Missing items only switch off that one feature. You can install them later.")
 
     def ask_phone(self, config):
-        kind = self.text("\nWhat phone do you have? (android / iphone)", "android").lower()
-        config["phone_type"] = "ios" if kind.startswith("i") else "android"
-        if config["phone_type"] == "ios":
+        while True:
+            kind = self.text("\nWhat phone do you have? (android / iphone / both)", "android").lower()
+            if kind in ("android", "iphone", "both"):
+                break
+            self.say("Please type android, iphone or both.")
+        if kind == "iphone":
+            config["phone_type"] = "ios"
             self.say("iPhone: calls work only from a Mac. Apple blocks the rest.")
+        else:
+            config["phone_type"] = "android"
+            if kind == "both":
+                self.say("Orion will control the Android phone (calls, apps, screen). It cannot control an "
+                         "iPhone from a laptop, but the iPhone can still open the Orion page and send commands.")
         self.say("\nContacts Orion may call. Press Enter on the name to finish.")
         contacts = {}
         while True:
