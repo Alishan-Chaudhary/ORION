@@ -29,6 +29,17 @@ Nepali and Hindi (romanised and Devanagari), Spanish and French are built in, fo
 In `config.json`, `"routines": {"good night": ["turn off the light", "lock my laptop"]}`.
 Say or type the routine name. Calls and locking still ask for Confirm.
 
+## Wake word
+Teach the phrase `hey orion` (type it, press Teach, say it 3 times). Then press
+"Always listen": Orion ignores everything until it hears the wake phrase, then takes one command
+within 8 seconds. Works only while that browser tab stays open. Untested with real speech.
+
+## Phone as trackpad
+Start with `python -m orion.server --allow-input` (off by default). Open "Phone as laptop
+trackpad" on the page: drag to move, tap to click, scroll, arrow keys, typed text. Small moves
+only; no shortcuts such as Win+R. Written for Windows, not yet tried on real hardware.
+This does not show the laptop screen. Use it while looking at the laptop.
+
 ## Say
 call mom · use mobile · open youtube on my phone · open notepad · lock my laptop ·
 volume up · search for weather · turn on the light · set AC to 24
@@ -48,5 +59,5 @@ works best in a quiet room, and can mishear. It is tested with tones, not real s
 is wrong too often, adjust `THRESHOLD` and `MARGIN` in `orion/voice.py`.
 
 ## Not built yet
-Controlling the laptop screen from the phone (use Chrome Remote Desktop for now),
-wake word ("Hey Orion"), web page automation, iPhone and macOS support.
+Seeing the laptop screen on the phone (use Chrome Remote Desktop for now),
+web page automation, iPhone and macOS support.

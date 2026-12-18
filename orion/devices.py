@@ -11,6 +11,31 @@ PHONE_NUMBER = re.compile(r"\+?\d{3,15}")
 PACKAGE = re.compile(r"[A-Za-z][\w]*(\.[A-Za-z][\w]*)+")
 
 
+KEYS = {"enter": 0x0D, "backspace": 0x08, "esc": 0x1B, "tab": 0x09, "space": 0x20,
+        "left": 0x25, "up": 0x26, "right": 0x27, "down": 0x28}
+
+
+def check_input(event):
+    """Return a clean remote-input event, or None. Small moves only, no shortcuts."""
+    if not isinstance(event, dict):
+        return None
+    kind = event.get("kind")
+    number = lambda v, lo, hi: type(v) is int and lo <= v <= hi
+    if kind == "move" and set(event) == {"kind", "dx", "dy"} and number(event["dx"], -300, 300) \
+            and number(event["dy"], -300, 300):
+        return event
+    if kind == "click" and set(event) == {"kind", "button"} and event["button"] in ("left", "right"):
+        return event
+    if kind == "scroll" and set(event) == {"kind", "amount"} and number(event["amount"], -20, 20):
+        return event
+    if kind == "key" and set(event) == {"kind", "key"} and event["key"] in KEYS:
+        return event
+    if kind == "text" and set(event) == {"kind", "text"} and isinstance(event["text"], str) \
+            and 0 < len(event["text"]) <= 100 and event["text"].isprintable():
+        return event
+    return None
+
+
 class Devices:
     def __init__(self, config, ha_token="", dry_run=False):
         self.config, self.ha_token, self.dry_run = config, ha_token, dry_run
@@ -78,6 +103,31 @@ class Devices:
         if not self.dry_run:
             webbrowser.open("https://www.google.com/search?q=" + urllib.parse.quote_plus(query))
         return f"Searching for {query}."
+
+    def remote_input(self, event):
+        """Phone as trackpad and keyboard for the laptop (Windows only, untested on hardware)."""
+        if self.dry_run:
+            return
+        if sys.platform != "win32":
+            raise ValueError("Remote mouse and keyboard are only written for Windows so far.")
+        import ctypes
+        user32 = ctypes.windll.user32
+        kind = event["kind"]
+        if kind == "move":
+            user32.mouse_event(0x0001, event["dx"], event["dy"], 0, 0)
+        elif kind == "click":
+            down, up = (0x0002, 0x0004) if event["button"] == "left" else (0x0008, 0x0010)
+            user32.mouse_event(down, 0, 0, 0, 0)
+            user32.mouse_event(up, 0, 0, 0, 0)
+        elif kind == "scroll":
+            user32.mouse_event(0x0800, 0, 0, event["amount"] * 120, 0)
+        elif kind == "key":
+            user32.keybd_event(KEYS[event["key"]], 0, 0, 0)
+            user32.keybd_event(KEYS[event["key"]], 0, 2, 0)
+        else:
+            for char in event["text"]:
+                for flags in (0x0004, 0x0004 | 0x0002):
+                    user32.keybd_event(0, ord(char) if ord(char) < 0x10000 else 63, flags, 0)
 
     # Room devices (Home Assistant)
     def _home(self, domain, service, data):

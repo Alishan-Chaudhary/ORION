@@ -13,19 +13,22 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from .commands import NEEDS_CONFIRMATION, parse_english
-from .devices import Devices
+from .devices import Devices, check_input
 from .voice import VoiceBook
 
 WEB = Path(__file__).resolve().parent.parent / "web" / "index.html"
 log = logging.getLogger("orion")
+WAKE = "hey orion"   # teach this phrase by voice, like any other
+ARMED_SECONDS = 8
 
 
 class Hub:
-    def __init__(self, token, devices, voice=None, clock=time.monotonic):
+    def __init__(self, token, devices, voice=None, clock=time.monotonic, allow_input=False):
         if len(token) < 24:
             raise ValueError("The access token must be at least 24 characters.")
         self.token, self.devices, self.voice = token, devices, voice
         self.voice_lock = threading.Lock()
+        self.allow_input, self.armed_until = allow_input, 0
         self.clock, self.lock = clock, threading.Lock()
         self.pending, self.failures = {}, {}
 
@@ -46,7 +49,7 @@ class Hub:
 
     def teach(self, command, pcm):
         command = command.strip().lower()
-        if not parse_english(command) and not self.routine_exists(command):
+        if command != WAKE and not parse_english(command) and not self.routine_exists(command):
             return {"reply": "Type a command I know first, for example: turn on the light"}
         try:
             with self.voice_lock:
@@ -54,6 +57,38 @@ class Hub:
         except ValueError as error:
             return {"reply": str(error)}
         return {"reply": f"Saved recording {count} for: {command}"}
+
+    def hear(self, pcm):
+        """Always-listening mode: ignore everything until the taught wake phrase."""
+        try:
+            with self.voice_lock:
+                command = self.voice.recognise(pcm)
+        except ValueError:
+            return {"reply": ""}
+        armed = self.clock() < self.armed_until
+        if not armed:
+            if command == WAKE:
+                self.armed_until = self.clock() + ARMED_SECONDS
+                return {"reply": "Yes?"}
+            return {"reply": ""}
+        self.armed_until = 0
+        if not command or command == WAKE:
+            return {"reply": "I'm not sure what you said."}
+        result = self.command(command)
+        result["heard"] = command
+        return result
+
+    def remote(self, event):
+        if not self.allow_input:
+            return {"reply": "Remote mouse and keyboard are off. Start Orion with --allow-input."}
+        event = check_input(event)
+        if not event:
+            return {"reply": "Bad input."}
+        try:
+            self.devices.remote_input(event)
+        except ValueError as error:
+            return {"reply": str(error)}
+        return {"reply": "ok"}
 
     def listen(self, pcm):
         try:
@@ -150,7 +185,8 @@ def make_handler(hub):
             if not hub.authorised(self.client_address[0], self.headers.get("Authorization")):
                 return self._json(401, {"reply": "Wrong access token."})
             fields = {"/api/command": ["text"], "/api/confirm": ["confirm"],
-                      "/api/teach": ["command", "audio"], "/api/listen": ["audio"]}.get(self.path)
+                      "/api/teach": ["command", "audio"], "/api/listen": ["audio"],
+                      "/api/hear": ["audio"], "/api/input": ["event"]}.get(self.path)
             if not fields:
                 return self._json(404, {"reply": "Not found"})
             try:
@@ -159,14 +195,17 @@ def make_handler(hub):
                     raise ValueError
                 body = json.loads(self.rfile.read(length))
                 values = [body[name] for name in fields]
-                if not all(isinstance(v, str) and v.strip() for v in values):
+                if fields == ["event"]:
+                    values = [values[0]]
+                elif not all(isinstance(v, str) and v.strip() for v in values):
                     raise ValueError
                 if "audio" in fields:
                     values[-1] = base64.b64decode(values[-1], validate=True)
             except (ValueError, KeyError, TypeError):
                 return self._json(400, {"reply": "Bad request."})
             run = {"/api/command": hub.command, "/api/confirm": hub.confirm,
-                   "/api/teach": hub.teach, "/api/listen": hub.listen}[self.path]
+                   "/api/teach": hub.teach, "/api/listen": hub.listen,
+                   "/api/hear": hub.hear, "/api/input": hub.remote}[self.path]
             try:
                 result = run(*values)
             except Exception:
@@ -187,6 +226,7 @@ def main():
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--cert")
     parser.add_argument("--key")
+    parser.add_argument("--allow-input", action="store_true", help="let the phone move the laptop mouse and type")
     parser.add_argument("--dry-run", action="store_true", help="reply without touching devices")
     args = parser.parse_args()
     if args.host != "127.0.0.1" and not args.cert:
@@ -195,7 +235,7 @@ def main():
     config = json.loads(Path(args.config).read_text(encoding="utf-8"))
     token = os.environ.get("ORION_TOKEN") or secrets.token_urlsafe(32)
     hub = Hub(token, Devices(config, os.environ.get("ORION_HA_TOKEN", ""), args.dry_run),
-              VoiceBook("voice.json"))
+              VoiceBook("voice.json"), allow_input=args.allow_input)
     server = ThreadingHTTPServer((args.host, args.port), make_handler(hub))
     if args.cert:
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)

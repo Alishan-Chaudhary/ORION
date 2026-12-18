@@ -10,7 +10,7 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 from orion.commands import parse_english, validate
-from orion.devices import Devices
+from orion.devices import Devices, check_input
 from orion.server import Hub, make_handler
 from orion.voice import VoiceBook
 
@@ -111,7 +111,30 @@ def tone(*pitches, seconds=0.3, stretch=1.0):
     return samples.tobytes()
 
 
+class RemoteInput(unittest.TestCase):
+    def test_only_small_known_events(self):
+        good = [{"kind": "move", "dx": 5, "dy": -5}, {"kind": "click", "button": "left"},
+                {"kind": "key", "key": "enter"}, {"kind": "text", "text": "hello"},
+                {"kind": "scroll", "amount": 3}]
+        for event in good:
+            self.assertEqual(check_input(event), event)
+        bad = [{"kind": "move", "dx": 9999, "dy": 0}, {"kind": "key", "key": "f4"},
+               {"kind": "key", "key": "win+r"}, {"kind": "text", "text": "a" * 101},
+               {"kind": "text", "text": "line\nbreak"}, {"kind": "move", "dx": True, "dy": 0},
+               {"kind": "click", "button": "left", "extra": 1}, {"kind": "shell"}, "move", None]
+        for event in bad:
+            self.assertIsNone(check_input(event), event)
+
+    def test_off_by_default(self):
+        hub = Hub(TOKEN, Devices(CONFIG, dry_run=True))
+        self.assertIn("off", hub.remote({"kind": "click", "button": "left"})["reply"])
+        hub.allow_input = True
+        self.assertEqual(hub.remote({"kind": "click", "button": "left"})["reply"], "ok")
+
+
 class Voice(unittest.TestCase):
+    now = 0
+
     def test_teach_then_recognise(self):
         with tempfile.TemporaryDirectory() as folder:
             book = VoiceBook(Path(folder) / "voice.json")
@@ -123,6 +146,21 @@ class Voice(unittest.TestCase):
             hub = Hub(TOKEN, Devices(CONFIG, dry_run=True), saved)
             self.assertIn("confirm", hub.listen(tone(1500, 400, 2200)))
             self.assertIn("silence", hub.listen(bytes(32000))["reply"])
+
+    def test_wake_word_then_command(self):
+        with tempfile.TemporaryDirectory() as folder:
+            book = VoiceBook(Path(folder) / "voice.json")
+            hub = Hub(TOKEN, Devices(CONFIG, dry_run=True), book, clock=lambda: self.now)
+            self.now = 0
+            self.assertIn("Saved", hub.teach("hey orion", tone(700, 1800, 400))["reply"])
+            hub.teach("turn on the light", tone(300, 900, 500))
+            self.assertEqual(hub.hear(tone(300, 900, 500))["reply"], "")   # no wake word: ignored
+            self.assertEqual(hub.hear(tone(700, 1800, 400))["reply"], "Yes?")
+            self.assertEqual(hub.hear(tone(300, 900, 500))["reply"], "Turned on the light.")
+            self.assertEqual(hub.hear(tone(300, 900, 500))["reply"], "")   # disarmed again
+            hub.hear(tone(700, 1800, 400))
+            self.now = 9                                                   # armed window ran out
+            self.assertEqual(hub.hear(tone(300, 900, 500))["reply"], "")
 
 
 if __name__ == "__main__":

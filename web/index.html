@@ -12,6 +12,14 @@ input,select{width:100%;margin:6px 0}button{margin:4px 4px 4px 0;cursor:pointer}
 <button>Send</button><button type="button" id="mic">🎤 Speak</button>
 <button type="button" id="teach">Teach this phrase</button></form>
 <p><small>To teach: type a command, press Teach, say it in any language. Do this 3 times.</small></p>
+<p><button type="button" id="always">👂 Always listen ("hey orion")</button></p>
+<details><summary>Phone as laptop trackpad</summary>
+<div id="pad" style="height:180px;border:2px dashed #8887;border-radius:12px;touch-action:none;display:flex;align-items:center;justify-content:center">drag to move, tap to click</div>
+<button type="button" data-click="right">Right click</button><button type="button" data-scroll="-3">Scroll up</button><button type="button" data-scroll="3">Scroll down</button><br>
+<button type="button" data-key="enter">Enter</button><button type="button" data-key="backspace">⌫</button><button type="button" data-key="esc">Esc</button><button type="button" data-key="tab">Tab</button>
+<button type="button" data-key="left">←</button><button type="button" data-key="up">↑</button><button type="button" data-key="down">↓</button><button type="button" data-key="right">→</button>
+<input id="typed" placeholder="Type here, then Send to laptop"><button type="button" id="typesend">Send to laptop</button>
+<p><small>Needs Orion started with --allow-input.</small></p></details>
 <div id="log" aria-live="polite"></div>
 <script>
 const $ = id => document.getElementById(id);
@@ -19,7 +27,7 @@ function show(text){ const p=document.createElement('p'); p.textContent=text; $(
 async function send(path, body){
   try{
     const r = await fetch(path,{method:'POST',headers:{Authorization:'Bearer '+$('token').value.trim(),'Content-Type':'application/json'},body:JSON.stringify(body)});
-    const d = await r.json(); if(d.heard) show('Heard: '+d.heard); const p = show(d.reply);
+    const d = await r.json(); if(!d.reply && !d.heard) return; if(d.heard) show('Heard: '+d.heard); const p = show(d.reply);
     const local = window.speechSynthesis && speechSynthesis.getVoices().find(v => v.localService && v.lang.startsWith('en'));
     if (local){ const u=new SpeechSynthesisUtterance(d.reply); u.voice=local; speechSynthesis.speak(u); }
     if (d.confirm){ const b=document.createElement('button'); b.textContent='Confirm';
@@ -54,4 +62,54 @@ async function voice(path, extra){
 }
 $('mic').onclick = () => voice('/api/listen', {});
 $('teach').onclick = () => { const c=$('text').value.trim(); if(c) voice('/api/teach', {command:c}); else show('Type the command first.'); };
+
+async function wav(float32, rate){
+  const off = new OfflineAudioContext(1, Math.ceil(float32.length*16000/rate), 16000);
+  const buf = off.createBuffer(1, float32.length, rate); buf.copyToChannel(float32, 0);
+  const src = off.createBufferSource(); src.buffer = buf; src.connect(off.destination); src.start();
+  const data = (await off.startRendering()).getChannelData(0).slice(0, 64000);
+  const pcm = new Int16Array(data.length);
+  data.forEach((v,i) => pcm[i] = Math.max(-1, Math.min(1, v)) * 32767);
+  let binary = ''; new Uint8Array(pcm.buffer).forEach(b => binary += String.fromCharCode(b));
+  return btoa(binary);
+}
+let ears = null;
+$('always').onclick = async () => {
+  if (ears){ ears.stream.getTracks().forEach(t=>t.stop()); ears.ctx.close(); ears=null; $('always').textContent='👂 Always listen ("hey orion")'; return; }
+  try{
+    const stream = await navigator.mediaDevices.getUserMedia({audio:true});
+    const ctx = new AudioContext(), node = ctx.createScriptProcessor(4096,1,1);
+    ctx.createMediaStreamSource(stream).connect(node); node.connect(ctx.destination);
+    let chunks=[], quiet=0, speaking=false, floor=0.01;
+    node.onaudioprocess = e => {
+      const x = new Float32Array(e.inputBuffer.getChannelData(0));
+      const rms = Math.sqrt(x.reduce((a,v)=>a+v*v,0)/x.length);
+      if (!speaking) floor = floor*0.95 + rms*0.05;
+      const loud = rms > Math.max(0.02, floor*3);
+      if (loud){ speaking=true; quiet=0; } else if (speaking) quiet++;
+      if (speaking) chunks.push(x);
+      const n = chunks.length*4096/ctx.sampleRate;
+      if (speaking && (quiet*4096/ctx.sampleRate > 0.7 || n > 3.5)){
+        const all = new Float32Array(chunks.reduce((a,c)=>a+c.length,0)); let o=0; chunks.forEach(c=>{all.set(c,o);o+=c.length;});
+        chunks=[]; speaking=false; quiet=0;
+        if (all.length/ctx.sampleRate > 0.25) wav(all, ctx.sampleRate).then(a => send('/api/hear',{audio:a}));
+      }
+    };
+    ears = {stream, ctx}; $('always').textContent='🛑 Stop listening'; show('Listening. Say "hey orion", then your command.');
+  }catch(e){ show('Microphone not available: '+e.message); }
+};
+async function inp(event){
+  try{ const r = await fetch('/api/input',{method:'POST',headers:{Authorization:'Bearer '+$('token').value.trim(),'Content-Type':'application/json'},body:JSON.stringify({event})});
+    const d = await r.json(); if (d.reply !== 'ok') show(d.reply); }catch(e){}
+}
+let last=null, acc={x:0,y:0}, moved=false, tick=0;
+const pad=$('pad');
+pad.ontouchstart = e => { last=e.touches[0]; moved=false; };
+pad.ontouchmove = e => { const t=e.touches[0]; acc.x+=(t.clientX-last.clientX)*2; acc.y+=(t.clientY-last.clientY)*2; last=t; moved=true;
+  if (Date.now()-tick>40){ tick=Date.now(); const dx=Math.round(acc.x), dy=Math.round(acc.y); acc={x:0,y:0}; if(dx||dy) inp({kind:'move',dx:Math.max(-300,Math.min(300,dx)),dy:Math.max(-300,Math.min(300,dy))}); } };
+pad.ontouchend = () => { if(!moved) inp({kind:'click',button:'left'}); };
+document.querySelectorAll('[data-click]').forEach(b=>b.onclick=()=>inp({kind:'click',button:b.dataset.click}));
+document.querySelectorAll('[data-scroll]').forEach(b=>b.onclick=()=>inp({kind:'scroll',amount:+b.dataset.scroll}));
+document.querySelectorAll('[data-key]').forEach(b=>b.onclick=()=>inp({kind:'key',key:b.dataset.key}));
+$('typesend').onclick = () => { const t=$('typed').value; if(t){ inp({kind:'text',text:t.slice(0,100)}); $('typed').value=''; } };
 </script></body></html>
