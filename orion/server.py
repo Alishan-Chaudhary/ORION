@@ -41,9 +41,12 @@ class Hub:
                 recent.append(self.clock())
             return ok
 
+    def routine_exists(self, text):
+        return " ".join(text.lower().split()) in self.devices.config.get("routines", {})
+
     def teach(self, command, pcm):
         command = command.strip().lower()
-        if not parse_english(command):
+        if not parse_english(command) and not self.routine_exists(command):
             return {"reply": "Type a command I know first, for example: turn on the light"}
         try:
             with self.voice_lock:
@@ -64,7 +67,30 @@ class Hub:
         result["heard"] = command
         return result
 
+    def routine(self, text):
+        """A named list of commands from config.json, e.g. "good night"."""
+        steps = self.devices.config.get("routines", {}).get(" ".join(text.lower().split()))
+        if not steps:
+            return None
+        replies, confirm = [], None
+        for step in steps:
+            intent = parse_english(step)
+            if not intent:
+                replies.append(f"Skipped '{step}' (not understood).")
+            elif intent["action"] in NEEDS_CONFIRMATION:
+                confirm = confirm or self.command(step)
+            else:
+                replies.append(self.execute(intent)["reply"])
+        result = {"reply": " ".join(replies) or "Done."}
+        if confirm:
+            result["reply"] += " " + confirm["reply"]
+            result["confirm"] = confirm["confirm"]
+        return result
+
     def command(self, text):
+        routine = self.routine(text)
+        if routine:
+            return routine
         intent = parse_english(text)
         if not intent:
             return {"reply": "Sorry, I didn't understand that."}

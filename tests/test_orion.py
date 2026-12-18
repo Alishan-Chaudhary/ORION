@@ -34,6 +34,21 @@ class Parsing(unittest.TestCase):
             self.assertIsNone(validate(bad), bad)
 
 
+class Languages(unittest.TestCase):
+    def test_other_languages(self):
+        cases = {"batti balau": ("device_power", "light"), "बत्ती बाल": ("device_power", "light"),
+                 "enciende la luz": ("device_power", "luz"), "mom lai phone gara": ("call", "mom"),
+                 "appelle mom": ("call", "mom"), "tv band karo": ("device_power", "tv"),
+                 "ac 24 ma set gara": ("set_temperature", None)}
+        for text, (action, name) in cases.items():
+            intent = parse_english(text)
+            self.assertIsNotNone(intent, text)
+            self.assertEqual(intent["action"], action, text)
+
+    def test_unknown_language_is_ignored(self):
+        self.assertIsNone(parse_english("zxqv blorp"))
+
+
 class HubRules(unittest.TestCase):
     def setUp(self):
         self.now = 0
@@ -48,6 +63,12 @@ class HubRules(unittest.TestCase):
         key = self.hub.command("call mom")["confirm"]
         self.now = 61
         self.assertIn("expired", self.hub.confirm(key)["reply"])
+
+    def test_routine_runs_steps_and_still_asks_before_locking(self):
+        result = self.hub.command("Good night")
+        self.assertIn("Turned off the light.", result["reply"])
+        self.assertIn("confirm", result)
+        self.assertEqual(self.hub.confirm(result["confirm"])["reply"], "Laptop locked.")
 
     def test_unknown_names_do_nothing(self):
         self.assertIn("I don't have", self.hub.command("open cmd; del *")["reply"])

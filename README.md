@@ -20,6 +20,15 @@ Open http://127.0.0.1:8765 and paste the token printed in the terminal.
    Do not forward a port on your router.
 5. Set `ORION_TOKEN` (24+ random characters) to keep the same token between restarts.
 
+## Other languages (typed, offline)
+Nepali and Hindi (romanised and Devanagari), Spanish and French are built in, for example
+`batti balau`, `tv band karo`, `enciende la luz`, `appelle mom`. Add more lines in
+`orion/lexicon.py`. Coverage is small, nowhere near hundreds of languages.
+
+## Routines
+In `config.json`, `"routines": {"good night": ["turn off the light", "lock my laptop"]}`.
+Say or type the routine name. Calls and locking still ask for Confirm.
+
 ## Say
 call mom · use mobile · open youtube on my phone · open notepad · lock my laptop ·
 volume up · search for weather · turn on the light · set AC to 24

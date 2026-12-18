@@ -16,7 +16,7 @@ No AI models and no AI APIs. Everything runs locally.
 4. Add tests: `python -m unittest discover -s tests`.
 
 ## Open tasks
-Browser automation, wake word, phone-to-laptop screen control, typed commands in other languages, voice tuning,
+Browser automation, wake word, phone-to-laptop screen control, more lexicon languages, voice tuning,
 real-device testing on Windows + Android + Home Assistant.
 
 ## Questions for the others

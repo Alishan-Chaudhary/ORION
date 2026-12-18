@@ -4,6 +4,8 @@ Nothing outside ACTIONS can ever run, whatever was typed or heard.
 """
 import re
 
+from .lexicon import to_english
+
 # action -> {argument name: validator}
 _text = lambda v: isinstance(v, str) and 0 < len(v) <= 100
 ACTIONS = {
@@ -53,9 +55,10 @@ def parse_english(text):
     """Offline rules. Works with no internet and no API key."""
     text = re.sub(r"\s+", " ", text.strip().lower()).rstrip(".!?")
     text = re.sub(r"^(?:hey |ok )?orion[, ]+", "", text)
-    for pattern, build in _RULES:
-        match = re.fullmatch(pattern, text)
-        if match:
-            action, args = build(match)
-            return validate({"action": action, "args": args})
+    for candidate in (text, to_english(text)):
+        for pattern, build in _RULES:
+            match = candidate and re.fullmatch(pattern, candidate)
+            if match:
+                action, args = build(match)
+                return validate({"action": action, "args": args})
     return None
