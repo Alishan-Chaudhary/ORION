@@ -17,8 +17,7 @@ No AI models and no AI APIs. Everything runs locally.
 
 ## Open tasks
 Real-hardware tests on Windows, macOS, Linux and Android; native-speaker review of `lexicon_more.py`;
-video-quality screen streaming; Browser automation, wake word, phone-to-laptop screen control, more lexicon languages, voice tuning,
-real-device testing on Windows + Android + Home Assistant.
+video-quality screen streaming, more lexicon languages, voice tuning with real speech.
 
 ## Questions for the others
 Which parts have you built? What interface does your browser control expose?
