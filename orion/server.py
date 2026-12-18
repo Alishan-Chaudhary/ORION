@@ -31,6 +31,7 @@ class Hub:
         self.token, self.devices, self.voice = token, devices, voice
         self.voice_lock = threading.Lock()
         self.allow_input, self.allow_screen, self.armed_until = allow_input, allow_screen, 0
+        self.stopper = None   # set by main(); called when you say "stop orion"
         self.clock, self.lock = clock, threading.Lock()
         self.pending, self.failures = {}, {}
 
@@ -154,6 +155,10 @@ class Hub:
 
     def execute(self, intent):
         log.info("run %s", intent["action"])
+        if intent["action"] == "orion_stop":
+            if self.stopper:
+                threading.Timer(0.5, self.stopper).start()
+            return {"reply": "Stopping Orion. It starts again at your next login."}
         try:
             return {"reply": self.devices.run(intent)}
         except ValueError as error:
@@ -161,6 +166,20 @@ class Hub:
         except Exception:
             log.exception("action failed")
             return {"reply": "That didn't work. Check the Orion log on the laptop."}
+
+
+def load_token(from_env=None):
+    """Same token every start: environment variable, else orion-token.txt (made once, owner-only)."""
+    if from_env:
+        return from_env
+    path = Path("orion-token.txt")
+    if path.exists():
+        return path.read_text().strip()
+    token = secrets.token_urlsafe(32)
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(descriptor, "w") as f:
+        f.write(token + "\n")
+    return token
 
 
 def make_handler(hub):
@@ -253,11 +272,12 @@ def main():
         parser.error("Listening on the network needs --cert and --key, so the token is encrypted.")
     logging.basicConfig(filename="orion.log", level=logging.INFO, format="%(asctime)s %(message)s")
     config = json.loads(Path(args.config).read_text(encoding="utf-8"))
-    token = os.environ.get("ORION_TOKEN") or secrets.token_urlsafe(32)
+    token = load_token(os.environ.get("ORION_TOKEN"))
     hub = Hub(token, Devices(config, os.environ.get("ORION_HA_TOKEN", ""), args.dry_run),
               VoiceBook("voice.json"), allow_input=args.allow_input,
               allow_screen=args.allow_screen)
     server = ThreadingHTTPServer((args.host, args.port), make_handler(hub))
+    hub.stopper = lambda: threading.Thread(target=server.shutdown).start()
     if args.cert:
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         context.load_cert_chain(args.cert, args.key)

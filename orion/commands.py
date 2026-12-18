@@ -18,6 +18,7 @@ ACTIONS = {
     "volume": {"direction": lambda v: v in ("up", "down", "mute")},
     "web_search": {"query": _text},
     "device_power": {"device": _text, "state": lambda v: v in ("on", "off")},
+    "orion_stop": {},
     "browser_open": {"url": _url},
     "browser_search": {"query": _text},
     "browser_click": {"text": _text},
@@ -58,6 +59,7 @@ def validate(intent):
 
 
 _RULES = [
+    (r"(?:stop|quit|exit|shut ?down)(?: orion)?", lambda m: ("orion_stop", {})),
     (r"(?:go to|browse to|visit) (.+)", lambda m: ("browser_open", {"url": m[1]})),
     (r"search (?:for )?(.+) (?:in|on) (?:the )?browser", lambda m: ("browser_search", {"query": m[1]})),
     (r"click (?:on )?(?:the )?(.+?)(?: button| link)?", lambda m: ("browser_click", {"text": m[1]})),

@@ -8,6 +8,14 @@ Assumes an Android phone and room devices connected to Home Assistant.
     python -m orion.server --dry-run
 Open http://127.0.0.1:8765 and paste the token printed in the terminal.
 
+## Run it all the time
+After `config.json` is set up: `python -m orion.install` (add `--args "--allow-input --allow-screen"`
+for those features). Orion then starts by itself every time you log in and keeps the same access
+token, saved in `orion-token.txt`. Say or type **"stop orion"** to stop it; it starts again at the
+next login. To undo: `python -m orion.install --remove`.
+The hub runs by itself, but the "hey orion" wake word listens through a web page, so keep the
+Orion page open on your phone or laptop for that.
+
 ## Make it real
 1. **Phone:** install Android platform-tools (`adb`) and `scrcpy`, turn on USB debugging,
    and accept the prompt on the phone. Check with `adb devices`.

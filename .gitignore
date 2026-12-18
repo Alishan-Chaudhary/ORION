@@ -1,6 +1,8 @@
 config.json
 *.log
 voice.json
+orion-token.txt
+orion.err
 browser-profile/
 voice.tmp
 *.pem

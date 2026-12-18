@@ -118,6 +118,43 @@ def tone(*pitches, seconds=0.3, stretch=1.0):
     return samples.tobytes()
 
 
+class StopAndAutostart(unittest.TestCase):
+    def test_stop_orion(self):
+        stopped = []
+        hub = Hub(TOKEN, Devices(CONFIG, dry_run=True))
+        hub.stopper = lambda: stopped.append(1)
+        for phrase in ("stop orion", "Orion, quit", "shut down orion"):
+            self.assertIn("Stopping", hub.command(phrase)["reply"], phrase)
+        import time
+        time.sleep(0.8)
+        self.assertEqual(len(stopped), 3)
+
+    def test_token_is_stable_and_private(self):
+        from orion.server import load_token
+        with tempfile.TemporaryDirectory() as folder:
+            old = os.getcwd(); os.chdir(folder)
+            try:
+                first = load_token()
+                self.assertEqual(load_token(), first)
+                self.assertGreaterEqual(len(first), 24)
+                self.assertEqual(os.stat("orion-token.txt").st_mode & 0o077, 0)
+                self.assertEqual(load_token("override" * 4), "override" * 4)
+            finally:
+                os.chdir(old)
+
+    def test_autostart_files(self):
+        from orion.install import plan
+        path, text, _ = plan("windows", r"C:\Python\python.exe", "C:/orion", ["--allow-input"], "C:/Users/me")
+        self.assertTrue(str(path).endswith("Startup/Orion.bat"))
+        self.assertIn("pythonw.exe -m orion.server --allow-input", text)
+        path, text, start = plan("mac", "/usr/bin/python3", "/o", [], "/Users/me")
+        self.assertIn("RunAtLoad", text); self.assertIn("com.orion.assistant", str(path))
+        path, text, start = plan("linux", "/usr/bin/python3", "/home/me/my orion", [], "/home/me")
+        self.assertIn("WorkingDirectory=/home/me/my orion", text)
+        self.assertIn("ExecStart=/usr/bin/python3 -m orion.server", text)
+        self.assertIn(["systemctl", "--user", "enable", "--now", "orion"], start)
+
+
 class RemoteInput(unittest.TestCase):
     def test_only_small_known_events(self):
         good = [{"kind": "move", "dx": 5, "dy": -5}, {"kind": "click", "button": "left"},
