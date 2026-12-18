@@ -6,6 +6,8 @@ Contact, app and device names are kept exactly as you said them.
 """
 import re
 
+from .lexicon_more import translate
+
 PHRASES = [
     # Nepali / Hindi (romanised)
     (r"(.+) (?:lai )?(?:phone|call|fon) (?:gara|garnu|karo|kar)", "call {1}"),
@@ -26,17 +28,9 @@ PHRASES = [
     (r"(?:टीवी) (?:चलाउ|चलाओ|चालू).*", "turn on the tv"),
     (r"(?:टीवी) (?:बन्द|बंद).*", "turn off the tv"),
     # Spanish
-    (r"llama(?:r)? a (.+)", "call {1}"),
-    (r"(?:enciende|prende) (?:la |el )?(.+)", "turn on {1}"),
-    (r"apaga (?:la |el )?(.+)", "turn off {1}"),
-    (r"abre (.+)", "open {1}"),
     (r"sube el volumen", "volume up"),
     (r"baja el volumen", "volume down"),
     # French
-    (r"appelle (.+)", "call {1}"),
-    (r"allume (?:la |le |l')?(.+)", "turn on {1}"),
-    (r"[eé]teins (?:la |le |l')?(.+)", "turn off {1}"),
-    (r"ouvre (.+)", "open {1}"),
 ]
 _COMPILED = [(re.compile(p), t) for p, t in PHRASES]
 
@@ -48,4 +42,4 @@ def to_english(text):
         match = pattern.fullmatch(text)
         if match:
             return template.format(*([""] + [g.strip() for g in match.groups()]))
-    return None
+    return translate(text)

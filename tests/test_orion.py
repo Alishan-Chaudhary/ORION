@@ -1,4 +1,8 @@
 import array
+import os
+import re
+import struct
+import zlib
 import json
 import math
 import tempfile
@@ -6,11 +10,14 @@ import threading
 import unittest
 import urllib.error
 import urllib.request
-from http.server import ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from orion.commands import parse_english, validate
+from orion.browser import Browser, check_url, find_browser
+from orion.commands import needs_confirmation
 from orion.devices import Devices, check_input
+from orion.laptop import Laptop, png_from_bgra
 from orion.server import Hub, make_handler
 from orion.voice import VoiceBook
 
@@ -161,6 +168,135 @@ class Voice(unittest.TestCase):
             hub.hear(tone(700, 1800, 400))
             self.now = 9                                                   # armed window ran out
             self.assertEqual(hub.hear(tone(300, 900, 500))["reply"], "")
+
+
+class Extras(unittest.TestCase):
+    def test_more_languages(self):
+        cases = {"schalte das licht ein": "light", "spegni la luce": "light", "включи свет": "light",
+                 "ışığı kapat": "light", "关灯": "light", "電気をつけて": "light", "불 꺼줘": "light",
+                 "شغل الضوء": "light", "bật đèn": "light", "เปิดไฟ": "light", "enciende la luz": "light",
+                 "éteins la lumière": "light", "बत्ती चालू करो": "light"}
+        for text, device in cases.items():
+            intent = parse_english(text)
+            self.assertIsNotNone(intent, text)
+            self.assertEqual((intent["action"], intent["args"]["device"]), ("device_power", device), text)
+        self.assertEqual(parse_english("ruf mom an")["args"], {"contact": "mom"})
+
+    def test_png_is_valid(self):
+        data = png_from_bgra(3, 2, bytes(range(24)))
+        self.assertEqual(data[:8], b"\x89PNG\r\n\x1a\n")
+        pos, chunks = 8, {}
+        while pos < len(data):
+            n, tag = struct.unpack(">I4s", data[pos:pos + 8])
+            body = data[pos + 8:pos + 8 + n]
+            self.assertEqual(struct.unpack(">I", data[pos + 8 + n:pos + 12 + n])[0], zlib.crc32(tag + body))
+            chunks[tag] = body
+            pos += 12 + n
+        self.assertEqual(struct.unpack(">II", chunks[b"IHDR"][:8]), (3, 2))
+        self.assertEqual(len(zlib.decompress(chunks[b"IDAT"])), 2 * (1 + 3 * 3))
+
+    def test_laptop_commands_per_system(self):
+        for system, expect in {"linux": [["xdotool", "key", "Return"], ["xdotool", "type", "--delay", "20", "--", "hi"],
+                                          ["loginctl", "lock-session"]],
+                               "mac": [["cliclick", "kp:return"], ["cliclick", "t:hi"], ["pmset", "displaysleepnow"]]}.items():
+            seen = []
+            laptop = Laptop(system, run=lambda argv, wait=True: seen.append(argv) or b"")
+            laptop.key("enter"); laptop.text("hi"); laptop.lock()
+            self.assertEqual(seen, expect, system)
+
+    def test_missing_tool_is_a_clear_error(self):
+        with self.assertRaises(ValueError) as caught:
+            Laptop("linux").key("enter") if False else Laptop._real_run(["definitely-not-installed-xyz"])
+        self.assertIn("not installed", str(caught.exception))
+
+    def test_input_validation_click_at(self):
+        self.assertIsNotNone(check_input({"kind": "click_at", "x": 0, "y": 1000}))
+        self.assertIsNone(check_input({"kind": "click_at", "x": 1001, "y": 0}))
+
+    def test_iphone_rules(self):
+        seen = []
+        config = dict(CONFIG, phone_type="ios")
+        mac = Devices(config, laptop=Laptop("mac", run=lambda argv, wait=True: seen.append(argv) or b""))
+        self.assertIn("iPhone", mac.do_call("mom"))
+        self.assertEqual(seen, [["open", "tel:+9779800000000"]])
+        windows = Devices(config, dry_run=True, laptop=Laptop("windows", dry_run=True))
+        for action in (lambda: windows.do_call("mom"), lambda: windows.do_phone_open("youtube"),
+                       lambda: windows.do_phone_mirror()):
+            with self.assertRaises(ValueError):
+                action()
+
+    def test_http_devices(self):
+        seen = []
+        config = dict(CONFIG, http_devices={"fan": {"on": "http://10.0.0.5/on"},
+                                            "ac": {"temperature": "http://10.0.0.6/t?c={celsius}"}})
+        devices = Devices(config)
+        devices._get = seen.append
+        devices.do_device_power("fan", "on")
+        devices.do_set_temperature(22)
+        self.assertEqual(seen, ["http://10.0.0.5/on", "http://10.0.0.6/t?c=22"])
+        with self.assertRaises(ValueError):
+            Devices(dict(CONFIG, http_devices={"x": {"on": "file:///etc/passwd"}}), ).do_device_power("x", "on")
+
+    def test_browser_commands_and_confirmation(self):
+        self.assertEqual(parse_english("go to example.com")["action"], "browser_open")
+        self.assertEqual(parse_english("click the login button")["args"], {"text": "login"})
+        self.assertEqual(parse_english("search for cats in the browser")["action"], "browser_search")
+        self.assertTrue(needs_confirmation(parse_english("press enter")))
+        self.assertTrue(needs_confirmation(parse_english("click buy now")))
+        self.assertFalse(needs_confirmation(parse_english("click next")))
+        self.assertFalse(needs_confirmation(parse_english("scroll down")))
+
+    def test_only_web_addresses(self):
+        for bad in ["javascript:alert(1)", "file:///etc/passwd", "data:text/html,x", "ftp://a.com", "http://"]:
+            with self.assertRaises(ValueError, msg=bad):
+                check_url(bad)
+
+    def test_screen_needs_permission_and_token(self):
+        for allow in (False, True):
+            hub = Hub(TOKEN, Devices(CONFIG, dry_run=True), allow_screen=allow)
+            server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(hub))
+            threading.Thread(target=server.serve_forever, daemon=True).start()
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            url = f"http://127.0.0.1:{server.server_port}/api/screen"
+            try:
+                with self.assertRaises(urllib.error.HTTPError) as caught:
+                    opener.open(url)
+                self.assertEqual(caught.exception.code, 401)
+                request = urllib.request.Request(url, headers={"Authorization": "Bearer " + TOKEN})
+                if allow:
+                    self.assertEqual(opener.open(request).read()[:4], b"\x89PNG")
+                else:
+                    with self.assertRaises(urllib.error.HTTPError) as caught:
+                        opener.open(request)
+                    self.assertEqual(caught.exception.code, 403)
+            finally:
+                server.shutdown(); server.server_close()
+
+
+@unittest.skipUnless(os.environ.get("ORION_BROWSER"), "set ORION_BROWSER to a Chrome/Chromium to run")
+class RealBrowser(unittest.TestCase):
+    def test_drive_a_page(self):
+        page = (b"<title>Shop</title><input id=q placeholder='Search'><input type=password placeholder='Pass'>"
+                b"<button onclick=\"document.title='Clicked '+document.getElementById('q').value\">Go now</button>")
+        class Page(BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200); self.send_header("Content-Type", "text/html")
+                self.send_header("Content-Length", str(len(page))); self.end_headers(); self.wfile.write(page)
+            def log_message(self, *a): pass
+        site = ThreadingHTTPServer(("127.0.0.1", 0), Page)
+        threading.Thread(target=site.serve_forever, daemon=True).start()
+        with tempfile.TemporaryDirectory() as profile:
+            browser = Browser(os.environ["ORION_BROWSER"], profile, ["--no-sandbox"], headless=True)
+            try:
+                browser.open(f"http://127.0.0.1:{site.server_port}/")
+                self.assertTrue(browser.read().startswith("Shop"))
+                browser.type("hello")
+                browser.click("go now")
+                self.assertTrue(browser.read().startswith("Clicked hello"))
+                with self.assertRaises(ValueError):
+                    browser.click("does not exist")
+            finally:
+                browser.close(); site.shutdown(); site.server_close()
 
 
 if __name__ == "__main__":

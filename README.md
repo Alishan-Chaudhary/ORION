@@ -21,9 +21,14 @@ Open http://127.0.0.1:8765 and paste the token printed in the terminal.
 5. Set `ORION_TOKEN` (24+ random characters) to keep the same token between restarts.
 
 ## Other languages (typed, offline)
-Nepali and Hindi (romanised and Devanagari), Spanish and French are built in, for example
-`batti balau`, `tv band karo`, `enciende la luz`, `appelle mom`. Add more lines in
-`orion/lexicon.py`. Coverage is small, nowhere near hundreds of languages.
+About 30 are built in (Spanish, French, German, Italian, Portuguese, Dutch, Swedish, Greek, Romanian,
+Russian, Ukrainian, Polish, Czech, Turkish, Indonesian, Vietnamese, Swahili, Arabic, Persian,
+Hebrew, Urdu, Hindi, Nepali, Bengali, Thai, Japanese, Korean, Chinese). Examples: `schalte das
+licht ein`, `включи свет`, `关灯`, `ışığı kapat`, `tv band karo`.
+- They only cover on, off, open and call, and were written without native-speaker review.
+- Contact, app and device names must match your `config.json` keys. "light" works in every language.
+- Add or fix lines in `orion/lexicon_more.py` and `orion/lexicon.py`.
+- This is not "hundreds of languages". For any other language, teach phrases by voice.
 
 ## Routines
 In `config.json`, `"routines": {"good night": ["turn off the light", "lock my laptop"]}`.
@@ -39,6 +44,35 @@ Start with `python -m orion.server --allow-input` (off by default). Open "Phone 
 trackpad" on the page: drag to move, tap to click, scroll, arrow keys, typed text. Small moves
 only; no shortcuts such as Win+R. Written for Windows, not yet tried on real hardware.
 This does not show the laptop screen. Use it while looking at the laptop.
+
+## Laptop screen on your phone
+Start with `--allow-screen` (and `--allow-input` to tap to click). Open "Laptop screen" on the page:
+a fresh picture every second, and tapping it clicks that spot. Always use the private HTTPS address
+(Tailscale); the screen can show passwords.
+
+## Browser automation
+Say: `go to example.com`, `search for cats in the browser`, `click login`, `type hello`,
+`press enter`, `scroll down`, `go back`, `read the page`.
+Orion opens its own Chrome or Edge window with its own profile folder (`browser-profile/`; sign in
+once there). It never types into password boxes, only opens http/https pages, and asks you to
+Confirm before pressing Enter or clicking buttons like buy, pay, send, delete, submit.
+It needs Chrome or Edge installed (set `browser_path` if it is not found).
+
+## What works on what
+| | Windows | macOS | Linux (X11) |
+|---|---|---|---|
+| Open apps, lock, volume | yes | yes (lock sleeps the display) | yes (needs `pactl`) |
+| Trackpad and keyboard | yes | needs `cliclick`, no scroll | needs `xdotool` |
+| Screen on phone | yes | yes | needs ImageMagick (`import`) or `grim` |
+
+| Phone | Calls | Open apps / show screen |
+|---|---|---|
+| Android | `adb` | `adb`, `scrcpy` |
+| iPhone | only from a Mac, through Continuity | not possible; Apple blocks it |
+
+Room devices: Home Assistant (anything it supports), or plain web-request devices (Tasmota, Shelly,
+ESP32 like your DeskBot) with `"http_devices"` in `config.json`. Infrared-only TVs and ACs need an
+IR blaster that Home Assistant or an ESP32 can drive. Wayland on Linux blocks `xdotool`.
 
 ## Say
 call mom · use mobile · open youtube on my phone · open notepad · lock my laptop ·
@@ -59,5 +93,4 @@ works best in a quiet room, and can mishear. It is tested with tones, not real s
 is wrong too often, adjust `THRESHOLD` and `MARGIN` in `orion/voice.py`.
 
 ## Not built yet
-Seeing the laptop screen on the phone (use Chrome Remote Desktop for now),
-web page automation, iPhone and macOS support.
+Hundreds of languages, real-device testing, a proper security audit, and iPhone app control (Apple blocks it).

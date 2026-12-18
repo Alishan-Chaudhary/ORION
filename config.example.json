@@ -1,4 +1,8 @@
 {
+  "phone_type": "android",
+  "http_devices": {
+    "fan": { "on": "http://192.168.1.50/cm?cmnd=Power%20On", "off": "http://192.168.1.50/cm?cmnd=Power%20Off" }
+  },
   "contacts": { "mom": "+9779800000000" },
   "laptop_apps": { "notepad": ["notepad.exe"], "calculator": ["calc.exe"] },
   "phone_apps": { "youtube": "com.google.android.youtube", "whatsapp": "com.whatsapp" },

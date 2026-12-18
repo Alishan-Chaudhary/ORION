@@ -1,6 +1,7 @@
 config.json
 *.log
 voice.json
+browser-profile/
 voice.tmp
 *.pem
 __pycache__/

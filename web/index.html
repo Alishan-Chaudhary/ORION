@@ -20,6 +20,10 @@ input,select{width:100%;margin:6px 0}button{margin:4px 4px 4px 0;cursor:pointer}
 <button type="button" data-key="left">←</button><button type="button" data-key="up">↑</button><button type="button" data-key="down">↓</button><button type="button" data-key="right">→</button>
 <input id="typed" placeholder="Type here, then Send to laptop"><button type="button" id="typesend">Send to laptop</button>
 <p><small>Needs Orion started with --allow-input.</small></p></details>
+<details><summary>Laptop screen</summary>
+<button type="button" id="screenbtn">Show screen</button>
+<img id="screen" alt="" style="width:100%;margin-top:8px;border-radius:8px;display:none">
+<p><small>Needs --allow-screen. Tapping the picture clicks there, which also needs --allow-input.</small></p></details>
 <div id="log" aria-live="polite"></div>
 <script>
 const $ = id => document.getElementById(id);
@@ -112,4 +116,19 @@ document.querySelectorAll('[data-click]').forEach(b=>b.onclick=()=>inp({kind:'cl
 document.querySelectorAll('[data-scroll]').forEach(b=>b.onclick=()=>inp({kind:'scroll',amount:+b.dataset.scroll}));
 document.querySelectorAll('[data-key]').forEach(b=>b.onclick=()=>inp({kind:'key',key:b.dataset.key}));
 $('typesend').onclick = () => { const t=$('typed').value; if(t){ inp({kind:'text',text:t.slice(0,100)}); $('typed').value=''; } };
+
+let watching=false, shot=null;
+async function refreshScreen(){
+  if(!watching) return;
+  try{
+    const r = await fetch('/api/screen?w='+Math.min(1200, Math.round(innerWidth*devicePixelRatio)),{headers:{Authorization:'Bearer '+$('token').value.trim()}});
+    if(!r.ok){ const d = await r.json(); show(d.reply); watching=false; $('screenbtn').textContent='Show screen'; return; }
+    const url = URL.createObjectURL(await r.blob()); if(shot) URL.revokeObjectURL(shot); shot=url;
+    $('screen').src=url; $('screen').style.display='block';
+  }catch(e){ show('Cannot reach Orion.'); watching=false; $('screenbtn').textContent='Show screen'; return; }
+  setTimeout(refreshScreen, 1000);
+}
+$('screenbtn').onclick = () => { watching=!watching; $('screenbtn').textContent = watching?'Hide screen':'Show screen'; if(watching) refreshScreen(); else $('screen').style.display='none'; };
+$('screen').onclick = e => { const b=e.target.getBoundingClientRect();
+  inp({kind:'click_at', x:Math.round((e.clientX-b.left)/b.width*1000), y:Math.round((e.clientY-b.top)/b.height*1000)}); };
 </script></body></html>

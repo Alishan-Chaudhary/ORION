@@ -1,18 +1,16 @@
 """The only code that touches real devices. No shell strings are ever built."""
 import json
 import re
-import subprocess
-import sys
 import urllib.parse
 import urllib.request
 import webbrowser
 
+from .browser import Browser, check_url
+from .laptop import Laptop
+
 PHONE_NUMBER = re.compile(r"\+?\d{3,15}")
 PACKAGE = re.compile(r"[A-Za-z][\w]*(\.[A-Za-z][\w]*)+")
-
-
-KEYS = {"enter": 0x0D, "backspace": 0x08, "esc": 0x1B, "tab": 0x09, "space": 0x20,
-        "left": 0x25, "up": 0x26, "right": 0x27, "down": 0x28}
+SERIAL = re.compile(r"[\w.:\-]{3,60}")
 
 
 def check_input(event):
@@ -21,24 +19,31 @@ def check_input(event):
         return None
     kind = event.get("kind")
     number = lambda v, lo, hi: type(v) is int and lo <= v <= hi
-    if kind == "move" and set(event) == {"kind", "dx", "dy"} and number(event["dx"], -300, 300) \
+    keys = set(event)
+    if kind == "move" and keys == {"kind", "dx", "dy"} and number(event["dx"], -300, 300) \
             and number(event["dy"], -300, 300):
         return event
-    if kind == "click" and set(event) == {"kind", "button"} and event["button"] in ("left", "right"):
+    if kind == "click_at" and keys == {"kind", "x", "y"} and number(event["x"], 0, 1000) \
+            and number(event["y"], 0, 1000):
         return event
-    if kind == "scroll" and set(event) == {"kind", "amount"} and number(event["amount"], -20, 20):
+    if kind == "click" and keys == {"kind", "button"} and event["button"] in ("left", "right"):
         return event
-    if kind == "key" and set(event) == {"kind", "key"} and event["key"] in KEYS:
+    if kind == "scroll" and keys == {"kind", "amount"} and number(event["amount"], -20, 20):
         return event
-    if kind == "text" and set(event) == {"kind", "text"} and isinstance(event["text"], str) \
+    if kind == "key" and keys == {"kind", "key"} and event["key"] in ("enter", "backspace", "esc", "tab",
+                                                                      "space", "left", "up", "right", "down"):
+        return event
+    if kind == "text" and keys == {"kind", "text"} and isinstance(event["text"], str) \
             and 0 < len(event["text"]) <= 100 and event["text"].isprintable():
         return event
     return None
 
 
 class Devices:
-    def __init__(self, config, ha_token="", dry_run=False):
+    def __init__(self, config, ha_token="", dry_run=False, laptop=None):
         self.config, self.ha_token, self.dry_run = config, ha_token, dry_run
+        self.laptop = laptop or Laptop(dry_run=dry_run)
+        self._browser = None
 
     def run(self, intent):
         action, args = intent["action"], intent["args"]
@@ -50,53 +55,67 @@ class Devices:
             raise ValueError(f"I don't have a {kind} called '{name}'. Add it to config.json.")
         return value
 
-    def _exec(self, argv, wait=True):
-        if self.dry_run:
-            return
-        if wait:
-            subprocess.run(argv, check=True, timeout=20, capture_output=True)
-        else:
-            subprocess.Popen(argv)
+    @property
+    def browser(self):
+        if self._browser is None:
+            self._browser = Browser(self.config.get("browser_path"), "browser-profile",
+                                    self.config.get("browser_args", []),
+                                    bool(self.config.get("browser_headless", False)))
+        return self._browser
 
-    # Phone (Android, through adb)
+    # ----- phone: Android through adb; iPhone as far as Apple allows
+    def _phone_is_ios(self):
+        return str(self.config.get("phone_type", "android")).lower() in ("ios", "iphone")
+
+    def _adb(self, *args):
+        serial = self.config.get("adb_serial")
+        prefix = ["adb"]
+        if serial:
+            if not SERIAL.fullmatch(serial):
+                raise ValueError("adb_serial in config.json is not valid.")
+            prefix += ["-s", serial]
+        self.laptop.run(prefix + list(args))
+
     def do_call(self, contact):
         number = self._lookup(self.config.get("contacts", {}), contact, "contact")
         if not PHONE_NUMBER.fullmatch(number):
             raise ValueError("That contact's number is not a plain phone number.")
-        self._exec(["adb", "shell", "am", "start", "-a", "android.intent.action.CALL",
-                    "-d", "tel:" + number])
+        if self._phone_is_ios():
+            if self.laptop.system != "mac":
+                raise ValueError("Apple only lets a Mac place iPhone calls (Continuity). "
+                                 "On this laptop, use the iPhone itself.")
+            self.laptop.run(["open", "tel:" + number])
+            return f"Calling {contact} through your iPhone."
+        self._adb("shell", "am", "start", "-a", "android.intent.action.CALL", "-d", "tel:" + number)
         return f"Calling {contact}."
 
     def do_phone_open(self, app):
+        if self._phone_is_ios():
+            raise ValueError("Apple does not let another device open apps on an iPhone. "
+                             "Use an iPhone Shortcut or open the app by hand.")
         package = self._lookup(self.config.get("phone_apps", {}), app, "phone app")
         if not PACKAGE.fullmatch(package):
             raise ValueError("That app's package name is not valid.")
-        self._exec(["adb", "shell", "monkey", "-p", package, "-c",
-                    "android.intent.category.LAUNCHER", "1"])
+        self._adb("shell", "monkey", "-p", package, "-c", "android.intent.category.LAUNCHER", "1")
         return f"Opening {app} on your phone."
 
     def do_phone_mirror(self):
-        self._exec(["scrcpy"], wait=False)
+        if self._phone_is_ios():
+            raise ValueError("iPhone screens can only be shown through AirPlay or QuickTime on a Mac.")
+        self.laptop.run(["scrcpy"], wait=False)
         return "Showing your phone on the laptop."
 
-    # Laptop (Windows)
+    # ----- laptop
     def do_laptop_open(self, app):
-        argv = self._lookup(self.config.get("laptop_apps", {}), app, "laptop app")
-        self._exec(argv, wait=False)
+        self.laptop.open(self._lookup(self.config.get("laptop_apps", {}), app, "laptop app"))
         return f"Opening {app}."
 
     def do_laptop_lock(self):
-        self._exec(["rundll32.exe", "user32.dll,LockWorkStation"])
+        self.laptop.lock()
         return "Laptop locked."
 
     def do_volume(self, direction):
-        if not self.dry_run:
-            if sys.platform != "win32":
-                raise ValueError("Volume control is only written for Windows so far.")
-            import ctypes
-            key = {"mute": 0xAD, "down": 0xAE, "up": 0xAF}[direction]
-            ctypes.windll.user32.keybd_event(key, 0, 0, 0)
-            ctypes.windll.user32.keybd_event(key, 0, 2, 0)
+        self.laptop.volume(direction)
         return f"Volume {direction}."
 
     def do_web_search(self, query):
@@ -105,31 +124,67 @@ class Devices:
         return f"Searching for {query}."
 
     def remote_input(self, event):
-        """Phone as trackpad and keyboard for the laptop (Windows only, untested on hardware)."""
-        if self.dry_run:
-            return
-        if sys.platform != "win32":
-            raise ValueError("Remote mouse and keyboard are only written for Windows so far.")
-        import ctypes
-        user32 = ctypes.windll.user32
-        kind = event["kind"]
+        kind, laptop = event["kind"], self.laptop
         if kind == "move":
-            user32.mouse_event(0x0001, event["dx"], event["dy"], 0, 0)
+            laptop.move(event["dx"], event["dy"])
+        elif kind == "click_at":
+            laptop.click_at(event["x"], event["y"])
         elif kind == "click":
-            down, up = (0x0002, 0x0004) if event["button"] == "left" else (0x0008, 0x0010)
-            user32.mouse_event(down, 0, 0, 0, 0)
-            user32.mouse_event(up, 0, 0, 0, 0)
+            laptop.click(event["button"])
         elif kind == "scroll":
-            user32.mouse_event(0x0800, 0, 0, event["amount"] * 120, 0)
+            laptop.scroll(event["amount"])
         elif kind == "key":
-            user32.keybd_event(KEYS[event["key"]], 0, 0, 0)
-            user32.keybd_event(KEYS[event["key"]], 0, 2, 0)
+            laptop.key(event["key"])
         else:
-            for char in event["text"]:
-                for flags in (0x0004, 0x0004 | 0x0002):
-                    user32.keybd_event(0, ord(char) if ord(char) < 0x10000 else 63, flags, 0)
+            laptop.text(event["text"])
 
-    # Room devices (Home Assistant)
+    # ----- browser (its own window and profile)
+    def do_browser_open(self, url):
+        url = check_url(url)
+        if not self.dry_run:
+            self.browser.open(url)
+        return f"Opening {urllib.parse.urlsplit(url).hostname}."
+
+    def do_browser_search(self, query):
+        if not self.dry_run:
+            self.browser.open("https://duckduckgo.com/?q=" + urllib.parse.quote_plus(query))
+        return f"Searching for {query}."
+
+    def do_browser_click(self, text):
+        if not self.dry_run:
+            self.browser.click(text)
+        return f"Clicked {text}."
+
+    def do_browser_type(self, text):
+        if not self.dry_run:
+            self.browser.type(text)
+        return "Typed."
+
+    def do_browser_press(self, key):
+        if not self.dry_run:
+            self.browser.press_enter()
+        return "Pressed Enter."
+
+    def do_browser_scroll(self, direction):
+        if not self.dry_run:
+            self.browser.scroll(direction)
+        return f"Scrolled {direction}."
+
+    def do_browser_back(self):
+        if not self.dry_run:
+            self.browser.back()
+        return "Went back."
+
+    def do_browser_read(self):
+        return "(dry run: page text would be read here)" if self.dry_run else self.browser.read()
+
+    # ----- room devices: plain HTTP (Tasmota, Shelly, ESP32...) or Home Assistant
+    def _get(self, url):
+        if not re.match(r"https?://", url):
+            raise ValueError("Device addresses in config.json must start with http:// or https://")
+        if not self.dry_run:
+            urllib.request.urlopen(url, timeout=10).close()
+
     def _home(self, domain, service, data):
         home = self.config.get("home_assistant", {})
         if self.dry_run:
@@ -143,12 +198,21 @@ class Devices:
         urllib.request.urlopen(request, timeout=10).close()
 
     def do_device_power(self, device, state):
+        name = device.strip().lower()
+        direct = self.config.get("http_devices", {}).get(name)
+        if direct and state in direct:
+            self._get(direct[state])
+            return f"Turned {state} the {device}."
         devices = self.config.get("home_assistant", {}).get("devices", {})
         entity = self._lookup(devices, device, "room device")
         self._home(entity.split(".")[0], "turn_" + state, {"entity_id": entity})
         return f"Turned {state} the {device}."
 
     def do_set_temperature(self, celsius):
+        direct = self.config.get("http_devices", {}).get("ac", {})
+        if "temperature" in direct:
+            self._get(direct["temperature"].replace("{celsius}", str(celsius)))
+            return f"AC set to {celsius} degrees."
         devices = self.config.get("home_assistant", {}).get("devices", {})
         entity = self._lookup(devices, "ac", "room device")
         self._home("climate", "set_temperature", {"entity_id": entity, "temperature": celsius})

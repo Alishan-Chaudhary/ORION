@@ -7,12 +7,13 @@ import logging
 import os
 import secrets
 import ssl
+import urllib.parse
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from .commands import NEEDS_CONFIRMATION, parse_english
+from .commands import needs_confirmation, parse_english
 from .devices import Devices, check_input
 from .voice import VoiceBook
 
@@ -23,12 +24,13 @@ ARMED_SECONDS = 8
 
 
 class Hub:
-    def __init__(self, token, devices, voice=None, clock=time.monotonic, allow_input=False):
+    def __init__(self, token, devices, voice=None, clock=time.monotonic, allow_input=False,
+                 allow_screen=False):
         if len(token) < 24:
             raise ValueError("The access token must be at least 24 characters.")
         self.token, self.devices, self.voice = token, devices, voice
         self.voice_lock = threading.Lock()
-        self.allow_input, self.armed_until = allow_input, 0
+        self.allow_input, self.allow_screen, self.armed_until = allow_input, allow_screen, 0
         self.clock, self.lock = clock, threading.Lock()
         self.pending, self.failures = {}, {}
 
@@ -78,6 +80,11 @@ class Hub:
         result["heard"] = command
         return result
 
+    def screen_png(self, width):
+        if not self.allow_screen:
+            raise PermissionError
+        return self.devices.laptop.screenshot(width)
+
     def remote(self, event):
         if not self.allow_input:
             return {"reply": "Remote mouse and keyboard are off. Start Orion with --allow-input."}
@@ -112,7 +119,7 @@ class Hub:
             intent = parse_english(step)
             if not intent:
                 replies.append(f"Skipped '{step}' (not understood).")
-            elif intent["action"] in NEEDS_CONFIRMATION:
+            elif needs_confirmation(intent):
                 confirm = confirm or self.command(step)
             else:
                 replies.append(self.execute(intent)["reply"])
@@ -129,7 +136,7 @@ class Hub:
         intent = parse_english(text)
         if not intent:
             return {"reply": "Sorry, I didn't understand that."}
-        if intent["action"] in NEEDS_CONFIRMATION:
+        if needs_confirmation(intent):
             key = secrets.token_urlsafe(16)
             with self.lock:
                 self.pending[key] = (intent, self.clock() + 60)
@@ -162,13 +169,14 @@ def make_handler(hub):
 
         def _send(self, status, body, kind="application/json"):
             self.send_response(status)
-            self.send_header("Content-Type", kind + "; charset=utf-8")
+            self.send_header("Content-Type", kind if kind.startswith("image/") else kind + "; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("X-Frame-Options", "DENY")
             self.send_header("Content-Security-Policy",
-                             "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'")
+                             "default-src 'self'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; "
+                             "img-src 'self' blob:")
             self.end_headers()
             self.wfile.write(body)
 
@@ -178,6 +186,17 @@ def make_handler(hub):
         def do_GET(self):
             if self.path == "/":
                 self._send(200, WEB.read_bytes(), "text/html")
+            elif self.path.split("?")[0] == "/api/screen":
+                if not hub.authorised(self.client_address[0], self.headers.get("Authorization")):
+                    return self._json(401, {"reply": "Wrong access token."})
+                query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+                try:
+                    width = min(1600, max(200, int(query.get("w", ["800"])[0])))
+                    self._send(200, hub.screen_png(width), "image/png")
+                except PermissionError:
+                    self._json(403, {"reply": "Screen sharing is off. Start Orion with --allow-screen."})
+                except (ValueError, OSError) as error:
+                    self._json(500, {"reply": str(error)})
             else:
                 self._json(404, {"reply": "Not found"})
 
@@ -227,6 +246,7 @@ def main():
     parser.add_argument("--cert")
     parser.add_argument("--key")
     parser.add_argument("--allow-input", action="store_true", help="let the phone move the laptop mouse and type")
+    parser.add_argument("--allow-screen", action="store_true", help="let the phone see the laptop screen")
     parser.add_argument("--dry-run", action="store_true", help="reply without touching devices")
     args = parser.parse_args()
     if args.host != "127.0.0.1" and not args.cert:
@@ -235,7 +255,8 @@ def main():
     config = json.loads(Path(args.config).read_text(encoding="utf-8"))
     token = os.environ.get("ORION_TOKEN") or secrets.token_urlsafe(32)
     hub = Hub(token, Devices(config, os.environ.get("ORION_HA_TOKEN", ""), args.dry_run),
-              VoiceBook("voice.json"), allow_input=args.allow_input)
+              VoiceBook("voice.json"), allow_input=args.allow_input,
+              allow_screen=args.allow_screen)
     server = ThreadingHTTPServer((args.host, args.port), make_handler(hub))
     if args.cert:
         context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)

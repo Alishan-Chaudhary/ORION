@@ -4,7 +4,7 @@ Branch `claude/orion-core` (Claude). Written without access to Alishan-Chaudhary
 so it has unrelated history: merge with care and do not force-push over existing branches.
 
 ## Ownership here
-`orion/` hub, parser and adapters; `web/` UI; `tests/`.
+`orion/` hub, parser and adapters (`laptop.py` per-OS, `browser.py` DevTools client, `lexicon*.py` languages); `web/` UI; `tests/`.
 
 ## Rule from the owner
 No AI models and no AI APIs. Everything runs locally.
@@ -16,7 +16,8 @@ No AI models and no AI APIs. Everything runs locally.
 4. Add tests: `python -m unittest discover -s tests`.
 
 ## Open tasks
-Browser automation, wake word, phone-to-laptop screen control, more lexicon languages, voice tuning,
+Real-hardware tests on Windows, macOS, Linux and Android; native-speaker review of `lexicon_more.py`;
+video-quality screen streaming; Browser automation, wake word, phone-to-laptop screen control, more lexicon languages, voice tuning,
 real-device testing on Windows + Android + Home Assistant.
 
 ## Questions for the others
